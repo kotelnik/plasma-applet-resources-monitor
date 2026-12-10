@@ -19,10 +19,12 @@ import QtQuick 2.2
 Item {
     id: historyGraph
     
-    anchors.fill: parent
+    width: parent.width
+    height: parent.height
     
     property var listViewModel
     property color barColor
+    property double minBarHeight: 0
     
     ListView {
         anchors.fill: parent
@@ -34,13 +36,21 @@ Item {
         
         model: listViewModel
         
-        delegate: Rectangle {
+        delegate: Item {
+            
+            property double rectHeight: Math.max(graphItemHeight, minBarHeight)
+            
             width: historyGraph.width / graphGranularity
-            height: historyGraph.height * graphItemPercent
-            x: 0
-            y: parent.height - height
-            color: barColor
-            radius: 3
+            height: historyGraph.height
+            
+            Rectangle {
+                width: parent.width
+                height: rectHeight
+                x: 0
+                y: parent.height - height
+                color: barColor
+                radius: 3
+            }
         }
     }
     
