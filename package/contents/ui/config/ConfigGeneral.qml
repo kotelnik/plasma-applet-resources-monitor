@@ -1,6 +1,7 @@
 import QtQuick 2.2
 import QtQuick.Controls 1.3
 import QtQuick.Layouts 1.1
+import org.kde.plasma.components 2.0 as PlasmaComponents
 
 Item {
     
@@ -8,10 +9,12 @@ Item {
     property alias cfg_showCpuMonitor: showCpuMonitor.checked
     property alias cfg_showClock: showClock.checked
     property alias cfg_showRamMonitor: showRamMonitor.checked
-    property alias cfg_memoryInPercent: memoryInPercent.checked
+    property alias cfg_showRamPercentage: showRamPercentage.checked
+    property alias cfg_showSwap: showSwap.checked
     property alias cfg_verticalLayout: verticalLayout.checked
     property alias cfg_enableHints: enableHints.checked
     property alias cfg_enableShadows: enableShadows.checked
+    property alias cfg_ramDataSource: ramDataSource.currentIndex
 
     GridLayout {
         Layout.fillWidth: true
@@ -55,9 +58,17 @@ Item {
         }
         
         CheckBox {
-            id: memoryInPercent
+            id: showRamPercentage
             Layout.columnSpan: 2
-            text: i18n('Memory in percentage')
+            text: i18n('Show RAM usage in percentage')
+            enabled: showRamMonitor.checked
+        }
+        
+        CheckBox {
+            id: showSwap
+            Layout.columnSpan: 2
+            text: i18n('Show virtual memory')
+            enabled: showRamMonitor.checked
         }
         
         Item {
@@ -82,6 +93,16 @@ Item {
             id: enableShadows
             Layout.columnSpan: 2
             text: i18n('Drop shadows')
+        }
+
+        Label {
+            text: i18n('RAM data source:')
+            Layout.alignment: Qt.AlignRight
+        }
+        PlasmaComponents.ComboBox {
+            id: ramDataSource
+            Layout.fillWidth: true
+            model: [i18n('KSysGuard sensor'), i18n('top command')]
         }
 
     }

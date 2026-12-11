@@ -21,6 +21,7 @@ import org.kde.plasma.plasmoid 2.0
 import org.kde.plasma.core 2.0 as PlasmaCore
 import org.kde.plasma.components 2.0 as PlasmaComponents
 import org.kde.kio 1.0 as Kio
+import org.kde.ksysguard.sensors 1.0 as Sensors
 
 Item {
     id: main
@@ -31,10 +32,18 @@ Item {
     property bool showCpuMonitor: plasmoid.configuration.showCpuMonitor
     property bool showClock: plasmoid.configuration.showClock
     property bool showRamMonitor: plasmoid.configuration.showRamMonitor
-    property bool memoryInPercent: plasmoid.configuration.memoryInPercent
+    property bool showRamPercentage: plasmoid.configuration.showRamPercentage
+    property int ramDataSource: plasmoid.configuration.ramDataSource
+    property bool showSwap: plasmoid.configuration.showSwap
     property bool enableHints: plasmoid.configuration.enableHints
     property bool enableShadows: plasmoid.configuration.enableShadows
-    property bool showMemoryInPercent: memoryInPercent
+
+    property double totalCpuLoad: 0
+    property int averageCpuClock: 0
+    property double ramUsedBytes: 0
+    property double ramUsedProportion: 0
+    property double swapUsedBytes: 0
+    property double swapUsedProportion: 0
     
     property int itemMargin: 5
     property double parentWidth: parent === null ? 0 : parent.width
@@ -59,10 +68,6 @@ Item {
     
     anchors.fill: parent
     
-    onShowMemoryInPercentChanged: {
-        allUsageProportionChanged()
-    }
-    
     Kio.KRun {
         id: kRun
     }
@@ -75,69 +80,179 @@ Item {
         connectedSources: [ ksysguardSource ]
     }
 
-    PlasmaCore.DataSource {
-        id: dataSource
-        engine: "systemmonitor"
+    Item {
+        id: sensorContainer
+        visible: showCpuMonitor || showRamMonitor
 
-        property string cpuSystem: "cpu/system/"
-        property string averageClock: cpuSystem + "AverageClock"
-        property string totalLoad: cpuSystem + "TotalLoad"
-        property string memPhysical: "mem/physical/"
-        property string memFree: memPhysical + "free"
-        property string memApplication: memPhysical + "application"
-        property string memUsed: memPhysical + "used"
-        property string swap: "mem/swap/"
-        property string swapUsed: swap + "used"
-        property string swapFree: swap + "free"
-
-        property double totalCpuLoad: .0
-        property int averageCpuClock: 0
-        property int ramUsedBytes: 0
-        property double ramUsedProportion: 0
-        property int swapUsedBytes: 0
-        property double swapUsedProportion: 0
-
-        connectedSources: [memFree, memUsed, memApplication, swapUsed, swapFree, averageClock, totalLoad ]
-        
-        onNewData: {
-            if (data.value === undefined) {
-                return
-            }
-            if (sourceName == memApplication) {
-                ramUsedBytes = parseInt(data.value)
-                ramUsedProportion = fitMemoryUsage(data.value)
-            }
-            else if (sourceName == swapUsed) {
-                swapUsedBytes = parseInt(data.value)
-                swapUsedProportion = fitSwapUsage(data.value)
-            }
-            else if (sourceName == totalLoad) {
-                totalCpuLoad = data.value / 100
-            }
-            else if (sourceName == averageClock) {
-                averageCpuClock = parseInt(data.value)
+        Sensors.Sensor {
+            id: cpuLoadSensor
+            sensorId: "cpu/all/usage"
+            enabled: showCpuMonitor
+            updateRateLimit: plasmoid.configuration.updateInterval * 1000
+            onValueChanged: {
+                totalCpuLoad = Number(value) / 100
                 allUsageProportionChanged()
             }
         }
-        interval: 1000 * plasmoid.configuration.updateInterval
-    }
-    
-    function fitMemoryUsage(usage) {
-        var memFree = dataSource.data[dataSource.memFree]
-        var memUsed = dataSource.data[dataSource.memUsed]
-        if (!memFree || !memUsed) {
-            return 0
+
+        Sensors.Sensor {
+            id: cpuClockSensor
+            sensorId: "cpu/all/averageFrequency"
+            enabled: showCpuMonitor && showClock
+            updateRateLimit: plasmoid.configuration.updateInterval * 1000
+            onValueChanged: {
+                averageCpuClock = parseInt(value)
+                allUsageProportionChanged()
+            }
         }
-        return (usage / (parseFloat(memFree.value) +
-                         parseFloat(memUsed.value)))
+
+        Sensors.Sensor {
+            id: ramUsedSensor
+            sensorId: "memory/physical/used"
+            enabled: showRamMonitor && ramDataSource === 0
+            updateRateLimit: plasmoid.configuration.updateInterval * 1000
+            onValueChanged: {
+                ramUsedBytes = Number(value)
+                updateMemoryUsage()
+            }
+        }
+
+        Sensors.Sensor {
+            id: ramPercentSensor
+            sensorId: "memory/physical/usedPercent"
+            enabled: showRamMonitor && ramDataSource === 0
+            updateRateLimit: plasmoid.configuration.updateInterval * 1000
+            onValueChanged: updateMemoryUsage()
+        }
+
+        Sensors.Sensor {
+            id: ramTotalSensor
+            sensorId: "memory/physical/total"
+            enabled: showRamMonitor && ramDataSource === 0
+            updateRateLimit: plasmoid.configuration.updateInterval * 1000
+            onValueChanged: updateMemoryUsage()
+        }
+
+        Sensors.Sensor {
+            id: swapUsedSensor
+            sensorId: "memory/swap/used"
+            enabled: showRamMonitor && showSwap
+            updateRateLimit: plasmoid.configuration.updateInterval * 1000
+            onValueChanged: {
+                swapUsedBytes = Number(value)
+                updateSwapUsage()
+            }
+        }
+
+        Sensors.Sensor {
+            id: swapTotalSensor
+            sensorId: "memory/swap/total"
+            enabled: showRamMonitor && showSwap
+            updateRateLimit: plasmoid.configuration.updateInterval * 1000
+            onValueChanged: updateSwapUsage()
+        }
     }
 
-    function fitSwapUsage(usage) {
-        var swapFree = dataSource.data[dataSource.swapFree]
-        if (!swapFree) {
-            return 0
+    PlasmaCore.DataSource {
+        id: ramTopSource
+        engine: "executable"
+        connectedSources: []
+        onNewData: {
+            if (sourceName) {
+                parseTopMemory(data.stdout)
+            }
         }
-        return (usage / (parseFloat(usage) + parseFloat(swapFree.value)))
+    }
+
+    Timer {
+        id: ramTopTimer
+        interval: plasmoid.configuration.updateInterval * 1000
+        repeat: true
+        running: showRamMonitor && ramDataSource === 1
+        onTriggered: executeTopCommand()
+        Component.onCompleted: executeTopCommand()
+    }
+
+    property string ramTopCommand: "/usr/bin/env LC_ALL=C /usr/bin/top -bn1 -w 512"
+
+    function executeTopCommand() {
+        if (!ramTopSource) {
+            return
+        }
+        ramTopSource.disconnectSource(ramTopCommand)
+        ramTopSource.connectSource(ramTopCommand)
+    }
+
+    function parseTopMemory(output) {
+        if (!output) {
+            return
+        }
+
+        var lines = String(output).split('\n')
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i]
+            if (!/[A-Za-z]*Mem\s*:/.test(line)) {
+                continue
+            }
+
+            var totalMatch = line.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:[KMGT]i?B)?\s+total/i)
+            var usedMatch = line.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:[KMGT]i?B)?\s+used/i)
+            if (!totalMatch || !usedMatch) {
+                continue
+            }
+
+            var unitMatch = line.match(/([KMGT]i?B)\s+Mem/i)
+            var unit = 1024
+            if (unitMatch) {
+                var unitName = unitMatch[1].toLowerCase()
+                if (unitName.indexOf('g') === 0) {
+                    unit = 1024 * 1024 * 1024
+                } else if (unitName.indexOf('m') === 0) {
+                    unit = 1024 * 1024
+                } else {
+                    unit = 1024
+                }
+            } else if (/Mem\s*:/.test(line) && /KiB/.test(lines.join(' '))) {
+                unit = 1024
+            }
+
+            ramUsedBytes = Number(usedMatch[1]) * unit
+            var ramTotalBytes = Number(totalMatch[1]) * unit
+            ramUsedProportion = ramTotalBytes > 0
+                ? ramUsedBytes / ramTotalBytes
+                : 0
+            allUsageProportionChanged()
+            return
+        }
+    }
+
+    function updateMemoryUsage() {
+        var percent = Number(ramPercentSensor.value)
+        var used = Number(ramUsedSensor.value)
+        var total = Number(ramTotalSensor.value)
+
+        ramUsedBytes = isNaN(used) ? ramUsedBytes : used
+        if (!isNaN(percent) && percent > 0) {
+            ramUsedProportion = percent / 100
+        } else if (!isNaN(total) && total > 0 && !isNaN(ramUsedBytes)) {
+            ramUsedProportion = ramUsedBytes / total
+        } else {
+            ramUsedProportion = 0
+        }
+        allUsageProportionChanged()
+    }
+
+    function updateSwapUsage() {
+        var used = Number(swapUsedSensor.value)
+        var total = Number(swapTotalSensor.value)
+
+        swapUsedBytes = isNaN(used) ? swapUsedBytes : used
+        if (!isNaN(used) && !isNaN(total) && total > 0) {
+            swapUsedProportion = used / total
+        } else {
+            swapUsedProportion = 0
+        }
+        allUsageProportionChanged()
     }
     
     ListModel {
@@ -153,11 +268,21 @@ Item {
     }
     
     function getHumanReadableMemory(memBytes) {
-        var megaBytes = memBytes / 1024
+        var bytes = Number(memBytes)
+        if (isNaN(bytes) || bytes <= 0) {
+            return '0M'
+        }
+        if (bytes >= 1024 * 1024 * 1024) {
+            return (Math.round(bytes / (1024 * 1024 * 1024) * 100) / 100) + 'G'
+        }
+        if (bytes >= 1024 * 1024) {
+            return Math.round(bytes / (1024 * 1024)) + 'M'
+        }
+        var megaBytes = bytes / 1024
         if (megaBytes <= 1024) {
             return Math.round(megaBytes) + 'M'
         }
-        return Math.round(megaBytes / 1024 * 100) / 100 + 'G'
+        return (Math.round(megaBytes / 1024 * 100) / 100) + 'G'
     }
     
     function getHumanReadableClock(clockMhz) {
@@ -175,40 +300,44 @@ Item {
     
     function allUsageProportionChanged() {
         
-        var totalCpuProportion = dataSource.totalCpuLoad
-        var totalRamProportion = dataSource.ramUsedProportion
-        var totalSwapProportion = dataSource.swapUsedProportion
+        var totalCpuProportion = totalCpuLoad
+        var totalRamProportion = ramUsedProportion
+        var totalSwapProportion = showSwap ? swapUsedProportion : 0
         
         cpuPercentText.text = Math.round(totalCpuProportion * 100) + '%'
         cpuPercentText.color = totalCpuProportion > 0.9 ? warningColor : theme.textColor
-        averageClockText.text = getHumanReadableClock(dataSource.averageCpuClock)
+        averageClockText.text = getHumanReadableClock(averageCpuClock)
         
-        ramPercentText.text = showMemoryInPercent ? Math.round(totalRamProportion * 100) + '%' : getHumanReadableMemory(dataSource.ramUsedBytes)
+        ramPercentText.text = showRamPercentage
+            ? Math.round(totalRamProportion * 100) + '%'
+            : getHumanReadableMemory(ramUsedBytes)
         ramPercentText.color = totalRamProportion > 0.9 ? warningColor : theme.textColor
-        swapPercentText.text = showMemoryInPercent ? Math.round(totalSwapProportion * 100) + '%' : getHumanReadableMemory(dataSource.swapUsedBytes)
+        swapPercentText.text = getHumanReadableMemory(swapUsedBytes)
         swapPercentText.color = totalSwapProportion > 0.9 ? warningColor : theme.textColor
-        swapPercentText.visible = !swapInfoText.visible && totalSwapProportion > 0
+        swapPercentText.visible = showSwap && !swapInfoText.visible && totalSwapProportion > 0
         
         if (showCpuMonitor) {
-            addGraphData(cpuGraphModel, totalCpuProportion, graphGranularity)
+            addGraphData(cpuGraphModel, totalCpuProportion * itemHeight, graphGranularity)
         }
         if (showRamMonitor) {
-            addGraphData(ramGraphModel, totalRamProportion, graphGranularity)
-            addGraphData(swapGraphModel, totalSwapProportion, graphGranularity)
+            addGraphData(ramGraphModel, totalRamProportion * itemHeight, graphGranularity)
+            if (showSwap) {
+                addGraphData(swapGraphModel, totalSwapProportion * itemHeight, graphGranularity)
+            }
         }
     }
     
-    function addGraphData(model, graphItemPercent, graphGranularity) {
+    function addGraphData(model, itemHeight, graphGranularity) {
         
         // initial fill up
         while (model.count < graphGranularity) {
             model.append({
-                'graphItemPercent': 0
+                'graphItemHeight': 0
             })
         }
         
         var newItem = {
-            'graphItemPercent': graphItemPercent
+            'graphItemHeight': itemHeight
         }
         
         model.append(newItem)
@@ -243,7 +372,6 @@ Item {
                 text: 'CPU'
                 color: theme.highlightColor
                 font.pixelSize: fontPixelSize
-                font.pointSize: -1
                 visible: false
             }
             
@@ -253,7 +381,6 @@ Item {
                 verticalAlignment: Text.AlignTop
                 text: '...'
                 font.pixelSize: fontPixelSize
-                font.pointSize: -1
             }
             
             PlasmaComponents.Label {
@@ -261,7 +388,6 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.right: parent.right
                 font.pixelSize: fontPixelSize
-                font.pointSize: -1
                 visible: showClock
             }
             
@@ -270,7 +396,6 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.right: parent.right
                 font.pixelSize: fontPixelSize
-                font.pointSize: -1
                 text: 'Clock'
                 visible: false
             }
@@ -327,6 +452,7 @@ Item {
         HistoryGraph {
             listViewModel: swapGraphModel
             barColor: '#FF0000'
+            visible: showSwap
         }
         
         Item {
@@ -338,7 +464,6 @@ Item {
                 text: 'RAM'
                 color: theme.highlightColor
                 font.pixelSize: fontPixelSize
-                font.pointSize: -1
                 anchors.right: parent.right
                 verticalAlignment: Text.AlignTop
                 visible: false
@@ -350,7 +475,6 @@ Item {
                 verticalAlignment: Text.AlignTop
                 text: '...'
                 font.pixelSize: fontPixelSize
-                font.pointSize: -1
             }
             
             PlasmaComponents.Label {
@@ -358,7 +482,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.right: parent.right
                 font.pixelSize: fontPixelSize
-                font.pointSize: -1
+                visible: showSwap
             }
             
             PlasmaComponents.Label {
@@ -367,7 +491,6 @@ Item {
                 anchors.right: parent.right
                 color: '#FF0000'
                 font.pixelSize: fontPixelSize
-                font.pointSize: -1
                 text: 'Swap'
                 visible: false
             }
@@ -387,26 +510,20 @@ Item {
         
         MouseArea {
             anchors.fill: parent
-            hoverEnabled: true
+            hoverEnabled: enableHints
             
             onEntered: {
-                if (enableHints) {
-                    ramInfoText.visible = true
-                    ramPercentText.visible = false
-                    swapInfoText.visible = true
-                    swapPercentText.visible = false
-                } else {
-                    showMemoryInPercent = !memoryInPercent
-                }
+                ramInfoText.visible = true
+                ramPercentText.visible = false
+                swapInfoText.visible = showSwap
+                swapPercentText.visible = false
             }
             
             onExited: {
                 ramInfoText.visible = false
                 ramPercentText.visible = true
                 swapInfoText.visible = false
-                swapPercentText.visible = true
-                
-                showMemoryInPercent = memoryInPercent
+                swapPercentText.visible = showSwap
             }
         }
     }
