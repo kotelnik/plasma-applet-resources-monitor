@@ -14,17 +14,74 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http: //www.gnu.org/licenses/>.
  */
-import QtQuick 2.2
-import QtQuick.Layouts 1.1
-import QtGraphicalEffects 1.0
-import org.kde.plasma.plasmoid 2.0
+import QtQuick
+import QtQuick.Layouts
+import Qt5Compat.GraphicalEffects
+import org.kde.kirigami as Kirigami
+import org.kde.plasma.plasmoid
 import org.kde.plasma.core 2.0 as PlasmaCore
-import org.kde.plasma.components 2.0 as PlasmaComponents
-import org.kde.kio 1.0 as Kio
+import org.kde.plasma.components 3.0 as PlasmaComponents
+import org.kde.plasma.plasma5support 2.0 as Plasma5Support
 import org.kde.ksysguard.sensors 1.0 as Sensors
 
-Item {
+PlasmoidItem {
     id: main
+
+    preferredRepresentation: plasmoid.formFactor === PlasmaCore.Types.Planar
+        ? fullRepresentation
+        : compactRepresentation
+
+    compactRepresentation: Item {
+        implicitWidth: 103
+        implicitHeight: 52
+        Layout.minimumWidth: implicitWidth
+        Layout.minimumHeight: implicitHeight
+        Layout.preferredWidth: implicitWidth
+        Layout.preferredHeight: implicitHeight
+
+        PlasmaComponents.Label {
+            x: 4
+            y: 3
+            text: Math.round(main.totalCpuLoad * 100) + '%'
+            color: Kirigami.Theme.textColor
+            font.pixelSize: 9
+            visible: main.showCpuMonitor
+        }
+
+        PlasmaComponents.Label {
+            x: parent.width - width - 4
+            y: 3
+            text: main.getHumanReadableMemory(main.ramUsedBytes)
+            color: Kirigami.Theme.textColor
+            font.pixelSize: 9
+            visible: main.showRamMonitor
+        }
+
+        HistoryGraph {
+            x: 4
+            y: 13
+            width: (parent.width - 13) / 2
+            height: parent.height - 17
+            listViewModel: cpuGraphModel
+            barColor: Kirigami.Theme.highlightColor
+            graphGranularity: main.graphGranularity
+            barSpacing: main.graphBarSpacing
+            visible: main.showCpuMonitor
+        }
+
+        HistoryGraph {
+            x: parent.width - width - 4
+            y: 13
+            width: (parent.width - 13) / 2
+            height: parent.height - 17
+            listViewModel: ramGraphModel
+            barColor: Kirigami.Theme.highlightColor
+            graphGranularity: main.graphGranularity
+            barSpacing: main.graphBarSpacing
+            visible: main.showRamMonitor
+        }
+
+    }
     
     property bool vertical: (plasmoid.formFactor == PlasmaCore.Types.Vertical)
     
@@ -51,10 +108,11 @@ Item {
     property double itemWidth:  vertical ? ( verticalLayout ? parentWidth : (parentWidth - itemMargin) / 2 ) : ( verticalLayout ? (parentHeight - itemMargin) / 2 : parentHeight )
     property double itemHeight: itemWidth
     property double fontPixelSize: itemHeight * 0.26
-    property int graphGranularity: 20
+    property real graphBarSpacing: Math.max(0, Math.min(5, plasmoid.configuration.graphBarSpacing))
+    property int graphGranularity: Math.max(1, Math.min(60, plasmoid.configuration.graphGranularity))
     
-    property color warningColor: Qt.tint(theme.textColor, '#60FF0000')
-    property string textFontFamily: theme.defaultFont.family
+    property color warningColor: Qt.tint(Kirigami.Theme.textColor, '#60FF0000')
+    property string textFontFamily: Kirigami.Theme.defaultFont.family
     
     property double widgetWidth:  showCpuMonitor && showRamMonitor && !verticalLayout ? itemWidth*2 + itemMargin : itemWidth
     property double widgetHeight: showCpuMonitor && showRamMonitor &&  verticalLayout ? itemWidth*2 + itemMargin : itemWidth
@@ -63,23 +121,9 @@ Item {
     Layout.maximumWidth: widgetWidth
     Layout.preferredHeight: widgetHeight
     Layout.maximumHeight: widgetHeight
+    implicitWidth: widgetWidth
+    implicitHeight: widgetHeight
     
-    Plasmoid.preferredRepresentation: Plasmoid.fullRepresentation
-    
-    anchors.fill: parent
-    
-    Kio.KRun {
-        id: kRun
-    }
-    
-    // We need to get the full path to KSysguard to be able to run it
-    PlasmaCore.DataSource {
-        id: apps
-        engine: 'apps'
-        property string ksysguardSource: 'org.kde.ksysguard.desktop'
-        connectedSources: [ ksysguardSource ]
-    }
-
     Item {
         id: sensorContainer
         visible: showCpuMonitor || showRamMonitor
@@ -153,7 +197,7 @@ Item {
         }
     }
 
-    PlasmaCore.DataSource {
+    Plasma5Support.DataSource {
         id: ramTopSource
         engine: "executable"
         connectedSources: []
@@ -169,8 +213,17 @@ Item {
         interval: plasmoid.configuration.updateInterval * 1000
         repeat: true
         running: showRamMonitor && ramDataSource === 1
+        triggeredOnStart: true
         onTriggered: executeTopCommand()
-        Component.onCompleted: executeTopCommand()
+    }
+
+    Timer {
+        id: graphUpdateTimer
+        interval: plasmoid.configuration.updateInterval * 1000
+        repeat: true
+        running: showCpuMonitor || showRamMonitor
+        triggeredOnStart: true
+        onTriggered: updateGraphData()
     }
 
     property string ramTopCommand: "/usr/bin/env LC_ALL=C /usr/bin/top -bn1 -w 512"
@@ -266,6 +319,9 @@ Item {
     ListModel {
         id: swapGraphModel
     }
+
+    onGraphGranularityChanged: resizeGraphModels()
+    Component.onCompleted: resizeGraphModels()
     
     function getHumanReadableMemory(memBytes) {
         var bytes = Number(memBytes)
@@ -305,45 +361,60 @@ Item {
         var totalSwapProportion = showSwap ? swapUsedProportion : 0
         
         cpuPercentText.text = Math.round(totalCpuProportion * 100) + '%'
-        cpuPercentText.color = totalCpuProportion > 0.9 ? warningColor : theme.textColor
+        cpuPercentText.color = totalCpuProportion > 0.9 ? warningColor : Kirigami.Theme.textColor
         averageClockText.text = getHumanReadableClock(averageCpuClock)
         
         ramPercentText.text = showRamPercentage
             ? Math.round(totalRamProportion * 100) + '%'
             : getHumanReadableMemory(ramUsedBytes)
-        ramPercentText.color = totalRamProportion > 0.9 ? warningColor : theme.textColor
+        ramPercentText.color = totalRamProportion > 0.9 ? warningColor : Kirigami.Theme.textColor
         swapPercentText.text = getHumanReadableMemory(swapUsedBytes)
-        swapPercentText.color = totalSwapProportion > 0.9 ? warningColor : theme.textColor
+        swapPercentText.color = totalSwapProportion > 0.9 ? warningColor : Kirigami.Theme.textColor
         swapPercentText.visible = showSwap && !swapInfoText.visible && totalSwapProportion > 0
-        
+
+    }
+
+    function updateGraphData() {
         if (showCpuMonitor) {
-            addGraphData(cpuGraphModel, totalCpuProportion * itemHeight, graphGranularity)
+            addGraphData(cpuGraphModel, totalCpuLoad, graphGranularity)
         }
         if (showRamMonitor) {
-            addGraphData(ramGraphModel, totalRamProportion * itemHeight, graphGranularity)
+            addGraphData(ramGraphModel, ramUsedProportion, graphGranularity)
             if (showSwap) {
-                addGraphData(swapGraphModel, totalSwapProportion * itemHeight, graphGranularity)
+                addGraphData(swapGraphModel, swapUsedProportion, graphGranularity)
             }
         }
     }
     
-    function addGraphData(model, itemHeight, graphGranularity) {
-        
-        // initial fill up
-        while (model.count < graphGranularity) {
-            model.append({
-                'graphItemHeight': 0
-            })
-        }
-        
+    function addGraphData(model, graphItemProportion, graphGranularity) {
+        resizeGraphModel(model, graphGranularity)
         var newItem = {
-            'graphItemHeight': itemHeight
+            'graphItemProportion': graphItemProportion
         }
         
         model.append(newItem)
         model.remove(0)
     }
-    
+
+    function resizeGraphModels() {
+        if (cpuGraphModel && ramGraphModel && swapGraphModel) {
+            resizeGraphModel(cpuGraphModel, graphGranularity)
+            resizeGraphModel(ramGraphModel, graphGranularity)
+            resizeGraphModel(swapGraphModel, graphGranularity)
+        }
+    }
+
+    function resizeGraphModel(model, targetCount) {
+        while (model.count > targetCount) {
+            model.remove(0)
+        }
+        while (model.count < targetCount) {
+            model.insert(0, {
+                'graphItemProportion': 0
+            })
+        }
+    }
+
     onShowClockChanged: {
         averageClockText.visible = showClock
     }
@@ -358,7 +429,9 @@ Item {
         HistoryGraph {
             anchors.fill: parent
             listViewModel: cpuGraphModel
-            barColor: theme.highlightColor
+            barColor: Kirigami.Theme.highlightColor
+            graphGranularity: main.graphGranularity
+            barSpacing: main.graphBarSpacing
         }
         
         Item {
@@ -370,7 +443,7 @@ Item {
                 anchors.right: parent.right
                 verticalAlignment: Text.AlignTop
                 text: 'CPU'
-                color: theme.highlightColor
+                color: Kirigami.Theme.highlightColor
                 font.pixelSize: fontPixelSize
                 visible: false
             }
@@ -409,7 +482,7 @@ Item {
             samples: 8
             spread: 0.8
             fast: true
-            color: theme.backgroundColor
+            color: Kirigami.Theme.backgroundColor
             source: cpuTextContainer
         }
         
@@ -446,13 +519,17 @@ Item {
         
         HistoryGraph {
             listViewModel: ramGraphModel
-            barColor: theme.highlightColor
+            barColor: Kirigami.Theme.highlightColor
+            graphGranularity: main.graphGranularity
+            barSpacing: main.graphBarSpacing
         }
         
         HistoryGraph {
             listViewModel: swapGraphModel
             barColor: '#FF0000'
             visible: showSwap
+            graphGranularity: main.graphGranularity
+            barSpacing: main.graphBarSpacing
         }
         
         Item {
@@ -462,7 +539,7 @@ Item {
             PlasmaComponents.Label {
                 id: ramInfoText
                 text: 'RAM'
-                color: theme.highlightColor
+                color: Kirigami.Theme.highlightColor
                 font.pixelSize: fontPixelSize
                 anchors.right: parent.right
                 verticalAlignment: Text.AlignTop
@@ -504,7 +581,7 @@ Item {
             samples: 8
             spread: 0.8
             fast: true
-            color: theme.backgroundColor
+            color: Kirigami.Theme.backgroundColor
             source: ramTextContainer
         }
         
@@ -525,14 +602,6 @@ Item {
                 swapInfoText.visible = false
                 swapPercentText.visible = showSwap
             }
-        }
-    }
-    
-    MouseArea {
-        id: mouseArea
-        anchors.fill: parent
-        onClicked: {
-            kRun.openUrl(apps.data[apps.ksysguardSource].entryPath)
         }
     }
     

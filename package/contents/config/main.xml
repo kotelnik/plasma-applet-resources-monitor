@@ -9,6 +9,12 @@
         <entry name="updateInterval" type="Double">
             <default>1.0</default>
         </entry>
+        <entry name="graphGranularity" type="Int">
+            <default>20</default>
+        </entry>
+        <entry name="graphBarSpacing" type="Double">
+            <default>0.0</default>
+        </entry>
         <entry name="showCpuMonitor" type="Bool">
             <default>true</default>
         </entry>

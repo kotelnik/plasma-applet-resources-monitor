@@ -14,7 +14,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http: //www.gnu.org/licenses/>.
  */
-import QtQuick 2.2
+import QtQuick
 
 Item {
     id: historyGraph
@@ -25,6 +25,8 @@ Item {
     property var listViewModel
     property color barColor
     property double minBarHeight: 0
+    property int graphGranularity: 20
+    property real barSpacing: 0
     
     ListView {
         anchors.fill: parent
@@ -32,15 +34,19 @@ Item {
         interactive: false
         orientation: Qt.Horizontal
         layoutDirection: Qt.LeftToRight
-        spacing: 0
+        spacing: historyGraph.barSpacing
         
         model: listViewModel
         
         delegate: Item {
             
-            property double rectHeight: Math.max(graphItemHeight, minBarHeight)
+            property real rectHeight: Math.min(
+                Math.max(graphItemProportion * historyGraph.height, minBarHeight),
+                historyGraph.height
+            )
             
-            width: historyGraph.width / graphGranularity
+            width: (historyGraph.width - historyGraph.barSpacing * (historyGraph.graphGranularity - 1))
+                / historyGraph.graphGranularity
             height: historyGraph.height
             
             Rectangle {
@@ -49,7 +55,6 @@ Item {
                 x: 0
                 y: parent.height - height
                 color: barColor
-                radius: 3
             }
         }
     }

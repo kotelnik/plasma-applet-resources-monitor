@@ -1,0 +1,23 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "clearmartin@seznam.cz",
+                "Name": "Kotelnik"
+            }
+        ],
+        "Category": "System Information",
+        "Description": "Monitor CPU and memory usage",
+        "Icon": "utilities-system-monitor",
+        "Id": "org.kde.resourcesMonitor",
+        "License": "GPL-2.0+",
+        "Name": "Resources Monitor",
+        "ServiceTypes": [
+            "Plasma/Applet"
+        ],
+        "Version": "0.18",
+        "Website": "https://github.com/kotelnik/plasma-applet-resources-monitor"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
